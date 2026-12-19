@@ -42,9 +42,10 @@ type redditWidget struct {
 	RequestURLTemplate  string            `yaml:"request-url-template"`
 
 	AppAuth struct {
-		Name   string `yaml:"name"`
-		ID     string `yaml:"id"`
-		Secret string `yaml:"secret"`
+		Name      string `yaml:"name"`
+		ID        string `yaml:"id"`
+		Secret    string `yaml:"secret"`
+		UserAgent string `yaml:"user-agent"`
 
 		enabled        bool
 		accessToken    string
@@ -82,9 +83,12 @@ func (widget *redditWidget) initialize() error {
 	}
 
 	a := &widget.AppAuth
-	if a.Name != "" || a.ID != "" || a.Secret != "" {
+	if a.Name != "" || a.ID != "" || a.Secret != "" || a.UserAgent != "" {
 		if a.Name == "" || a.ID == "" || a.Secret == "" {
 			return errors.New("application name, client ID and client secret are required")
+		}
+		if a.UserAgent == "" {
+			a.UserAgent = a.Name + "/1.0"
 		}
 		a.enabled = true
 	}
@@ -183,6 +187,7 @@ func (widget *redditWidget) fetchSubredditPosts() (forumPostList, error) {
 			"User-Agent": []string{getBrowserUserAgentHeader()},
 		}
 	} else {
+		client = defaultHTTPClient
 		if app.accessToken == "" || time.Now().Add(time.Minute).After(app.tokenExpiresAt) {
 			if err := widget.fetchNewAppAccessToken(); err != nil {
 				return nil, fmt.Errorf("fetching new app access token: %v", err)
@@ -191,7 +196,7 @@ func (widget *redditWidget) fetchSubredditPosts() (forumPostList, error) {
 
 		headers = http.Header{
 			"Authorization": []string{"Bearer " + app.accessToken},
-			"User-Agent":    []string{app.Name + "/1.0"},
+			"User-Agent":    []string{app.UserAgent},
 		}
 	}
 
@@ -309,7 +314,7 @@ func (widget *redditWidget) fetchNewAppAccessToken() error {
 
 	app := &widget.AppAuth
 	req.SetBasicAuth(app.ID, app.Secret)
-	req.Header.Add("User-Agent", app.Name+"/1.0")
+	req.Header.Set("User-Agent", app.UserAgent)
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 
 	type tokenResponse struct {

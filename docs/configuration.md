@@ -1058,12 +1058,10 @@ Limit to posts containing one of the given tags. **You cannot specify a sort ord
 ### Reddit
 Display a list of posts from a specific subreddit.
 
-> [!WARNING]
+> [!IMPORTANT]
 >
-> Reddit does not allow unauthorized API access from VPS IPs, if you're hosting Glance on a VPS you will get a 403
-> response. As a workaround you can either [register an app on Reddit](https://ssl.reddit.com/prefs/apps/) and use the
-> generated ID and secret in the widget configuration to authenticate your requests (see `app-auth` property), use a proxy
-> (see `proxy` property) or route the traffic from Glance through a VPN.
+> Reddit requires approved Data API access and a registered OAuth client. HTTP 403 can occur when app authentication is missing.
+> Request access through [Reddit's Data API documentation](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki), then configure [`app-auth`](#app-auth) with the approved application's credentials.
 
 Example:
 
@@ -1207,9 +1205,12 @@ widgets:
       name: ${REDDIT_APP_NAME}
       id: ${REDDIT_APP_CLIENT_ID}
       secret: ${REDDIT_APP_SECRET}
+      user-agent: "linux:glance-dashboard:1.0 (by /u/your-reddit-username)"
 ```
 
-To register an app on Reddit, go to [this page](https://ssl.reddit.com/prefs/apps/).
+Use the app name, client ID, and client secret provided for your approved Reddit application. This widget uses
+the OAuth client credentials grant. Use the `user-agent` field to identify your deployment and Reddit account
+in token and listing requests. If omitted, Glance uses the app name followed by `/1.0`.
 
 ### Search Widget
 Display a search bar that can be used to search for specific terms on various search engines.
