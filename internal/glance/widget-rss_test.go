@@ -15,6 +15,8 @@ func TestRSSImageScraping(t *testing.T) {
 		name       string
 		config     string
 		feedImage  bool
+		itemImage  bool
+		relative   bool
 		article    string
 		status     int
 		wantScrape bool
@@ -26,6 +28,7 @@ func TestRSSImageScraping(t *testing.T) {
 		{name: "main image", config: "scrape-images: true\n", article: `<main><img src="/images/photo.jpg"></main>`, status: 200, wantScrape: true, wantImage: "/images/photo.jpg"},
 		{name: "post content image", config: "scrape-images: true\n", article: `<div class="post-content"><img src="/images/photo.jpg"></div>`, status: 200, wantScrape: true, wantImage: "/images/photo.jpg"},
 		{name: "existing feed image", config: "scrape-images: true\n", feedImage: true, wantImage: "/feed.jpg"},
+		{name: "mixed feed with relative links", config: "scrape-images: true\n", itemImage: true, relative: true, article: `<article><img src="../images/photo.jpg"></article>`, status: 200, wantScrape: true, wantImage: "/images/photo.jpg"},
 		{name: "no article image", config: "scrape-images: true\n", article: `<article>Text only</article>`, status: 200, wantScrape: true},
 		{name: "article unavailable", config: "scrape-images: true\n", status: 503, wantScrape: true},
 	} {
@@ -49,7 +52,15 @@ func TestRSSImageScraping(t *testing.T) {
 					if tc.feedImage {
 						feedImage = fmt.Sprintf(`<image><url>%s/feed.jpg</url><title>Feed</title><link>%s</link></image>`, serverURL, serverURL)
 					}
-					fmt.Fprintf(w, `<rss version="2.0"><channel><title>Feed</title><link>%s</link><description>Test</description>%s<item><title>First</title><link>%s/posts/first</link></item><item><title>Second</title><link>%s/posts/second</link></item></channel></rss>`, serverURL, feedImage, serverURL, serverURL)
+					channelLink, postOrigin := serverURL, serverURL
+					if tc.relative {
+						channelLink, postOrigin = "/", ""
+					}
+					var firstItemImage string
+					if tc.itemImage {
+						firstItemImage = fmt.Sprintf(`<enclosure url="%s/original.jpg" type="image/jpeg" length="5"/>`, serverURL)
+					}
+					fmt.Fprintf(w, `<rss version="2.0"><channel><title>Feed</title><link>%s</link><description>Test</description>%s<item><title>First</title><link>%s/posts/first</link>%s</item><item><title>Second</title><link>%s/posts/second</link></item></channel></rss>`, channelLink, feedImage, postOrigin, firstItemImage, postOrigin)
 					return
 				}
 				articleRequests.Add(1)
@@ -85,14 +96,24 @@ func TestRSSImageScraping(t *testing.T) {
 					wantImage = server.URL + wantImage
 				}
 				for i, item := range items {
-					if item.ImageURL != wantImage {
-						t.Errorf("item %d image = %q, want %q", i, item.ImageURL, wantImage)
+					expectedImage := wantImage
+					if i == 0 && tc.itemImage {
+						expectedImage = server.URL + "/original.jpg"
+					}
+					if item.ImageURL != expectedImage {
+						t.Errorf("item %d image = %q, want %q", i, item.ImageURL, expectedImage)
+					}
+					if item.ChannelURL != server.URL {
+						t.Errorf("item %d channel URL = %q, want %q", i, item.ChannelURL, server.URL)
 					}
 				}
 			}
 			wantRequests := int32(0)
 			if tc.wantScrape {
 				wantRequests = 2
+				if tc.itemImage {
+					wantRequests--
+				}
 			}
 			if got := articleRequests.Load(); got != wantRequests {
 				t.Errorf("article requests = %d, want %d", got, wantRequests)

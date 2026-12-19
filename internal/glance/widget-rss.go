@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -255,6 +254,36 @@ func fetchFirstImageFromRSSItem(input fetchFirstImageFromRSSItemInput) (string, 
 	return imgSrc, nil
 }
 
+func scrapeMissingRSSImages(items rssFeedItemList, request rssFeedRequest) {
+	var inputs []fetchFirstImageFromRSSItemInput
+	var itemIndexes []int
+	for i, item := range items {
+		if item.ImageURL != "" || item.Link == "" {
+			continue
+		}
+		inputs = append(inputs, fetchFirstImageFromRSSItemInput{ItemLink: item.Link, Request: request})
+		itemIndexes = append(itemIndexes, i)
+	}
+	if len(inputs) == 0 {
+		return
+	}
+
+	job := newJob(fetchFirstImageFromRSSItem, inputs).withWorkers(30)
+	images, errs, err := workerPoolDo(job)
+	if err != nil {
+		slog.Error("Failed to scrape images from article pages", "error", err)
+		return
+	}
+
+	for i, image := range images {
+		if errs[i] != nil {
+			slog.Error("Failed to scrape an image from article", "error", errs[i])
+			continue
+		}
+		items[itemIndexes[i]].ImageURL = image
+	}
+}
+
 func (widget *rssWidget) fetchItemsFromFeedTask(request rssFeedRequest) ([]rssFeedItem, error) {
 	req, err := http.NewRequest("GET", request.URL, nil)
 	if err != nil {
@@ -293,7 +322,7 @@ func (widget *rssWidget) fetchItemsFromFeedTask(request rssFeedRequest) ([]rssFe
 		return nil, fmt.Errorf("unexpected status code %d from %s", resp.StatusCode, request.URL)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readAllLimited(resp.Body, defaultMaxResponseBodyLength)
 	if err != nil {
 		return nil, err
 	}
@@ -309,13 +338,23 @@ func (widget *rssWidget) fetchItemsFromFeedTask(request rssFeedRequest) ([]rssFe
 
 	items := make(rssFeedItemList, 0, len(feed.Items))
 
-	var feedIncludesImage bool = true
+	feedURL := strings.TrimRight(feed.Link, "/")
+	if feedURL == "" {
+		parsed, err := url.Parse(request.URL)
+		if err != nil {
+			parsed = &url.URL{}
+		}
+		parsed.Path = ""
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		feedURL = parsed.String()
+	}
 
 	for i := range feed.Items {
 		item := feed.Items[i]
 
 		rssItem := rssFeedItem{
-			ChannelURL: feed.Link,
+			ChannelURL: feedURL,
 		}
 
 		if request.ItemLinkPrefix != "" {
@@ -324,7 +363,7 @@ func (widget *rssWidget) fetchItemsFromFeedTask(request rssFeedRequest) ([]rssFe
 			rssItem.Link = item.Link
 		} else {
 			parsedUrl, err := url.Parse(feed.Link)
-			if err != nil {
+			if err != nil || feed.Link == "" || feed.Link == "/" {
 				parsedUrl, err = url.Parse(request.URL)
 			}
 
@@ -387,8 +426,6 @@ func (widget *rssWidget) fetchItemsFromFeedTask(request rssFeedRequest) ([]rssFe
 			} else {
 				rssItem.ImageURL = feed.Image.URL
 			}
-		} else {
-			feedIncludesImage = false
 		}
 
 		// For some reason gofeed sometimes converts absolute URLs to relative ones, so we need to fix
@@ -418,40 +455,8 @@ func (widget *rssWidget) fetchItemsFromFeedTask(request rssFeedRequest) ([]rssFe
 		items = append(items, rssItem)
 	}
 
-	if (!feedIncludesImage) && request.ScrapeImages {
-
-		inputs := []fetchFirstImageFromRSSItemInput{}
-
-		for _, item := range items {
-			inputs = append(inputs, fetchFirstImageFromRSSItemInput{
-				ItemLink: item.Link,
-				Request:  request,
-			})
-		}
-
-		job := newJob(fetchFirstImageFromRSSItem, inputs).withWorkers(30)
-
-		images, errs, err := workerPoolDo(job)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errNoContent, err)
-		}
-
-		failed := 0
-		for i := range images {
-			if errs[i] != nil {
-				failed++
-				slog.Error("Failed to scrape an image from article", "error", errs[i])
-				continue
-			}
-
-			if failed > 0 {
-				slog.Error("Failed to scrape images from article pages", "count", failed)
-			}
-
-			items[i].ImageURL = images[i]
-
-		}
-
+	if request.ScrapeImages {
+		scrapeMissingRSSImages(items, request)
 	}
 
 	if resp.Header.Get("ETag") != "" || resp.Header.Get("Last-Modified") != "" {

@@ -16,6 +16,7 @@ import (
 
 var sequentialWhitespacePattern = regexp.MustCompile(`\s+`)
 var whitespaceAtBeginningOfLinePattern = regexp.MustCompile(`(?m)^\s+`)
+var slugSeparatorPattern = regexp.MustCompile(`[\s\\/?#%]+`)
 
 func percentChange(current, previous float64) float64 {
 	if previous == 0 {
@@ -54,10 +55,14 @@ func svgPolylineCoordsFromYValues(width float64, height float64, values []float6
 	max := slices.Max(values)
 
 	for i := range values {
+		normalizedY := 0.5
+		if max != min {
+			normalizedY = (max - values[i]) / (max - min)
+		}
 		coordinates[i] = fmt.Sprintf(
 			"%.2f,%.2f",
 			float64(i)*distanceBetweenPoints,
-			((max-values[i])/(max-min))*height+verticalPadding,
+			normalizedY*height+verticalPadding,
 		)
 	}
 
@@ -140,7 +145,7 @@ func normalizeVersionFormat(version string) string {
 
 func titleToSlug(s string) string {
 	s = strings.ToLower(s)
-	s = sequentialWhitespacePattern.ReplaceAllString(s, "-")
+	s = slugSeparatorPattern.ReplaceAllString(s, "-")
 	s = strings.Trim(s, "-")
 
 	return s
